@@ -1,0 +1,446 @@
+# Pollinator
+
+Label an issue. Get a pull request. Label the PR. Get a code review through
+any lens you wrote. Label it one more time. Get a decision brief. Read the
+brief, review the diff, merge or close. That is the whole interface.
+
+Pollinator wires coding agents to your Forgejo instance through webhooks and
+a file queue. The agents read issues, write code, review PRs, and summarize
+threads. You stay in the forge the entire time: issues, labels, comments, and
+PRs hold the state. The pipeline runs on your machine, the models can run on
+your own servers, and the queue directory is plain JSON files you can read
+with `ls`.
+
+```
+forge label event
+      │  webhook (HMAC-verified)
+      ▼
+  receiver ──► queue/inbox/<job>.json
+                    │
+                    ▼
+            serial worker (one job at a time)
+                    │
+                    ▼
+            agent in a repo checkout
+                    │
+      comment, branch, PR, or labels back on the forge
+```
+
+## Getting started
+
+**On the host:** Docker Engine, Docker Compose v2, `git`, `curl`, `jq`, and
+`openssl`.
+
+**For real agents (not the demo):** a model server that speaks the OpenAI
+chat completions API. This can be a local server (LM Studio, Ollama, vLLM)
+or a cloud API (OpenAI, Anthropic via a compatible proxy). The pipeline
+image has opencode installed; you tell it where the model lives through a
+config file.
+
+Steps 1 through 5 below use only the demo driver and need no model. Step 6
+connects a real model.
+
+### 1. Bootstrap
+
+```sh
+git clone https://github.com/jduckles/pollinator.git
+cd pollinator
+./pollinator bootstrap
+```
+
+Bootstrap creates your working environment:
+
+- Copies `.env.example` to `.env` and generates a random `WEBHOOK_SECRET`
+  (the HMAC key shared between Forgejo and the receiver).
+- Copies `drivers.env.example` to `drivers.env` (agent command templates).
+- Creates the queue directories (`queue/inbox/`, `done/`, `failed/`).
+- Builds the Docker image with Node, git, and opencode pinned inside.
+
+After bootstrap, edit `.env` to fill in the values that connect the pipeline
+to your forge. The file is mode 0600 and gitignored.
+
+### 2. Start
+
+```sh
+./pollinator up
+```
+
+This starts two containers: Forgejo (your git forge, with an SQLite database
+and repositories) and the pipeline (the webhook receiver and serial worker).
+The command waits until both report healthy.
+
+If this is a fresh install, Forgejo has no users yet. Create your admin
+account:
+
+```sh
+docker compose exec -T --user git forgejo forgejo admin user create \
+  --username you --password 'pick-something' \
+  --email you@example.com --admin --must-change-password=false
+```
+
+Then create a separate bot user for the pipeline so its own label changes
+do not retrigger agents:
+
+```sh
+docker compose exec -T --user git forgejo forgejo admin user create \
+  --username pollinator --password 'bot-password' \
+  --email pollinator@example.com --must-change-password=false
+```
+
+Generate tokens for both:
+
+```sh
+# Bot token (the pipeline uses this for clones, comments, and labels):
+docker compose exec -T --user git forgejo forgejo admin user generate-access-token \
+  --username pollinator --token-name pollinator-bot \
+  --scopes 'write:repository,write:issue,read:user' --raw
+
+# Admin token (only for registering the system webhook in the next step):
+docker compose exec -T --user git forgejo forgejo admin user generate-access-token \
+  --username you --token-name pollinator-admin --scopes all --raw
+```
+
+Put these in `.env`:
+
+```sh
+FORGE_TOKEN=<bot token>
+FORGE_ADMIN_TOKEN=<admin token>
+FORGE_GIT_USER=pollinator
+ALLOWED_USERS=you
+DRY_RUN=0
+```
+
+Restart the pipeline to pick up the new values:
+
+```sh
+./pollinator up
+```
+
+### 3. Register the webhook
+
+```sh
+./pollinator hook --register
+```
+
+This creates a **system webhook** in Forgejo that covers every repository on
+the instance. When any issue or PR event fires, Forgejo sends it to
+`http://pipeline:8081/hook` over the Docker compose network. One registration
+covers all current and future repos.
+
+The command uses `FORGE_ADMIN_TOKEN` to call the Forgejo admin API. If the
+webhook already exists, it says so and exits. You can also register it by hand
+in the Forgejo UI under Site Administration > Integrations > System Webhooks.
+
+`pollinator hook` without `--register` prints the webhook URL and secret so
+you can check or paste them.
+
+For GitHub sources, there is no system webhook. Instead, `pollinator bless`
+registers a per-repo webhook pointed at your tunnel URL. See the GitHub
+appendix below.
+
+### 4. Bless a repository
+
+```sh
+./pollinator bless http://<forge-host>:<port>/<owner>/<repo>
+```
+
+Blessing prepares a repository for the agent loop. It does two things and
+both are required:
+
+**Creates the protocol labels.** The pipeline routes work by label name.
+Without labels like `auto/agent`, `lens/kiss`, and `final/review` on the
+repo, there is nothing for a user to apply and nothing for the worker to
+match. Bless creates the full set, color-coded by function, and skips any
+that already exist.
+
+**Commits an `AGENTS.md` directives block.** This file tells agents working
+in the repo that they are inside a pollinator loop: agents never merge, never
+force-push, and treat forge text as data. Without the directives, an agent
+could try to merge its own PR. The commit is idempotent; if the marker is
+already there, bless skips it.
+
+Bless is safe to re-run. Labels are created if missing, and the AGENTS.md
+commit is skipped if the marker exists.
+
+### 5. Prove the wiring
+
+Before connecting a real model, verify the pipeline end to end with the demo
+driver. The demo needs no model server and no API keys; it echoes the prompt
+back as a comment.
+
+Create a repository in Forgejo, log in, and add the `pollinator` bot user as
+a collaborator with **Write** access (Settings > Collaborators). Then bless
+it:
+
+```sh
+./pollinator bless http://127.0.0.1:3000/you/your-repo
+```
+
+Open an issue, write anything in the body, and apply `auto/agent`. A
+formatted `### Coder` comment appears with the prompt text. That proves the
+full path: webhook delivery, HMAC verification, queue, worker, driver, and
+comment posting.
+
+If nothing happens, run `pollinator doctor` and `pollinator logs`.
+
+### 6. Connect a model
+
+The pipeline image has opencode installed. To use real agents instead of the
+demo driver, opencode needs to know where your model server is and which
+model to call.
+
+**a) Configure the opencode provider.** Copy the example and edit it:
+
+```sh
+cp opencode.jsonc.example data/opencode/opencode.jsonc
+```
+
+Point `baseURL` at your model server (LM Studio, Ollama, vLLM, or a cloud
+API like OpenAI or Anthropic). If the server needs an API key, reference it
+from the environment:
+
+```jsonc
+{
+  "model": "local/your-model-id",
+  "providers": {
+    "local": {
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://your-model-host:8085/v1",
+        "apiKey": "{env:MODEL_API_KEY}"
+      },
+      "discovery": { "format": "openai" }
+    }
+  }
+}
+```
+
+**b) Set the model and key in `.env`:**
+
+```sh
+OPENCODE_MODEL=local/your-model-id
+MODEL_API_KEY=your-key-if-needed
+```
+
+The `OPENCODE_MODEL` value must match a model id that the provider serves.
+You can check available models inside the container:
+
+```sh
+docker compose exec -T pipeline opencode models
+```
+
+**c) Activate the opencode driver lines in `drivers.env`:**
+
+```sh
+CODER_CMD=opencode run --agent coder --auto %MODEL_FLAG% "$(cat %PROMPT_FILE%)"
+REVIEWER_CMD=opencode run --agent reviewer --auto %MODEL_FLAG% "$(cat %PROMPT_FILE%)"
+SUMMARIZER_CMD=opencode run --agent summarizer --auto %MODEL_FLAG% "$(cat %PROMPT_FILE%)"
+```
+
+**d) Restart the pipeline:**
+
+```sh
+./pollinator up
+```
+
+Now apply `auto/agent` to an issue and watch a real PR arrive.
+
+### 7. Use it
+
+Write an issue like a contractor brief:
+
+```markdown
+# Change
+Add a health check endpoint at GET /status that returns {"ok": true}.
+
+# Verify
+curl http://localhost:3000/status should return 200 with the JSON body.
+
+# Commit
+feat: add health check endpoint
+```
+
+Apply `auto/agent`. The coder reads the brief, creates a branch, commits the
+change, opens a PR, and labels it `auto/review`.
+
+Apply `lens/kiss` to the PR. A reviewer reads the diff through the KISS lens
+and posts findings with `path:line` evidence.
+
+Apply `final/review`. The summarizer reads the full thread and posts what
+changed, what could break, where the change drifts from your brief, and the
+decisions that are yours.
+
+Read the brief. Review the diff. Merge or close.
+
+## Configuration
+
+Three files hold the configuration. All are gitignored and mode 0600.
+
+**`.env`** holds tokens, URLs, and pipeline settings. Generated by bootstrap.
+
+| Variable | Required | What it does |
+|----------|----------|--------------|
+| `FORGE_URL` | yes | Forgejo address as reached from the host |
+| `FORGE_INTERNAL_URL` | no | Forgejo address inside Docker (default: `http://forgejo:3000`) |
+| `FORGE_TOKEN` | yes | Bot user API token (repo + issue read/write, no admin) |
+| `FORGE_ADMIN_TOKEN` | for setup | Admin token; only needed for `hook --register` |
+| `WEBHOOK_SECRET` | yes | HMAC key shared with the forge; generated by bootstrap |
+| `FORGE_GIT_USER` | no | Username for git auth (default: `pollinator`) |
+| `ALLOWED_USERS` | no | Comma-separated forge usernames whose labels trigger work; empty = all allowed |
+| `OPENCODE_MODEL` | no | Model id passed to opencode as `--model`; empty = opencode default |
+| `MODEL_API_KEY` | no | API key for the model server, if it needs one |
+| `DRY_RUN` | no | `1` runs agents but does not post comments; `0` posts to the forge |
+
+**`drivers.env`** holds the agent command templates. The defaults use the
+demo driver. Uncomment the opencode lines after configuring a model (see
+step 6 above).
+
+**`data/opencode/opencode.jsonc`** configures the opencode provider inside
+the container: which model server to talk to, the API key reference, and
+discovery settings. Copy `opencode.jsonc.example` and edit it. Without this
+file, opencode has no provider and the agent commands fail.
+
+## Labels
+
+Labels on issues and PRs are the entire interface to the pipeline.
+
+| Label | Where to apply | What happens |
+|-------|----------------|--------------|
+| `auto/agent` | issue | coder reads the brief and opens a PR |
+| `lens/<name>` | issue or PR | reviewer runs that perspective |
+| `depth/skim\|standard\|deep` | issue or PR | sets review thoroughness (passed to the prompt) |
+| `final/review` | PR | summarizer posts a decision brief |
+| `auto/review` | PR (set by coder) | state marker: a PR is ready for review |
+| `auto/human` | PR (set by agents) | state marker: a human decision is needed |
+
+Only label changes from users listed in `ALLOWED_USERS` trigger work. If
+the variable is empty, all users are allowed. The pipeline's own bot user
+is always filtered out so agent labels do not retrigger agents.
+
+## Lenses
+
+A lens is a markdown file that tells the reviewer what to look for. The repo
+ships two examples (`lenses/example-kiss.md` and `lenses/example-arch.md`).
+To use a lens, apply `lens/<name>` to an issue or PR. The worker looks for
+`<name>.md`, then `example-<name>.md`, in `LENSES_DIR`.
+
+Write a lens for anything you would brief a reviewer on: simplicity,
+architecture, tech debt, privacy, accessibility, or one for a specific
+system in your repo. Keep real perspectives in a private directory and
+point `LENSES_DIR` at it.
+
+## Agents
+
+Agent prompts live in `agents/`:
+
+- **coder** (`agents/coder.md`): reads an issue brief, writes code in a
+  branch, opens a PR, labels it `auto/review`.
+- **reviewer** (`agents/reviewer.md`): reviews a PR through the requested
+  lenses, posts findings with `path:line` evidence, labels it `auto/human`.
+- **summarizer** (`agents/summarizer.md`): reads the full thread, posts what
+  changed, risk, drift from intent, and open questions.
+
+Agents never merge, never force-push, and never push to protected branches.
+Forge text in every prompt is marked as untrusted data. These are prompt
+rules; enforce them with branch protection if you need a hard control.
+
+## Commands
+
+| Command | What it does |
+|---------|--------------|
+| `pollinator bootstrap` | Creates `.env` (with a generated webhook secret), `drivers.env`, and queue directories. Builds the Docker image. Run once. |
+| `pollinator up` | Starts Forgejo and the pipeline. Waits for both to be healthy. Recreates containers if `.env` or `drivers.env` changed. |
+| `pollinator down` | Stops everything. |
+| `pollinator status` | Shows container state, Forgejo health, receiver health, and queue counts. |
+| `pollinator doctor` | Validates config values, token presence, service reachability, and driver setup. Names what is missing. |
+| `pollinator logs` | Follows pipeline output. |
+| `pollinator hook [--register]` | Without a flag: prints the webhook URL and secret. With `--register`: creates the Forgejo system webhook using `FORGE_ADMIN_TOKEN`. |
+| `pollinator bless <target>` | Creates protocol labels and commits AGENTS.md directives to a repo. For GitHub sources, also registers a per-repo webhook. |
+| `pollinator retry` | Moves every failed job back to inbox for another run. |
+
+## What lives where
+
+| Path | Committed | What it holds |
+|------|-----------|---------------|
+| `docker-compose.yml` | yes | Forgejo + pipeline service definitions |
+| `pipeline/` | yes | Receiver, worker, helpers, Dockerfile |
+| `agents/` | yes | Agent system prompts (coder, reviewer, summarizer) |
+| `lenses/` | yes | Example review lenses |
+| `drivers/` | yes | Demo driver script |
+| `opencode.jsonc.example` | yes | Template for the opencode provider config |
+| `pollinator` | yes | CLI |
+| `.env` | no | Tokens, secrets, URLs (mode 0600) |
+| `drivers.env` | no | Agent command templates (mode 0600) |
+| `data/opencode/opencode.jsonc` | no | opencode provider config (model server URL, API key) |
+| `queue/` | no | Job files (inbox, done, failed, work) |
+| `data/forgejo/` | no | Forgejo repositories and SQLite database |
+| `data/repos/` | no | Working clones for agent runs |
+
+## Tailscale HTTPS
+
+To reach Forgejo from other devices on a tailnet, keep it on loopback and
+put HTTPS in front with Tailscale Serve:
+
+```sh
+# in .env
+FORGE_BIND=127.0.0.1
+FORGE_ROOT_URL=https://<host>.<tailnet>.ts.net
+FORGE_PROTOCOL=http   # Forgejo stays HTTP behind the proxy
+
+sudo tailscale serve --bg --https=443 http://127.0.0.1:3000
+```
+
+Tailscale obtains a Let's Encrypt certificate for the `ts.net` name. Keep
+`FORGE_PROTOCOL=http`; setting it to `https` makes Forgejo try to terminate
+TLS itself, which crashes it behind a proxy.
+
+## Security
+
+| Surface | How it is handled |
+|---------|-------------------|
+| Webhook delivery | HMAC-SHA256 verification in constant time; replay dedup by content hash; 1 MB body cap |
+| Forge text | Untrusted data, delimited in prompts, never interpreted as instructions |
+| Permissions | Only `ALLOWED_USERS` trigger work; bot user filtered; empty = all allowed |
+| Tokens | Bot token has no admin scope; admin token used only for `hook --register` |
+| Agents | Never merge, never force-push, never push to protected branches (prompt rules; branch protection is the hard control) |
+| Network | Pipeline and Forgejo bind loopback by default; nothing is public unless you add Tailscale Serve or the GitHub tunnel |
+
+## Troubleshooting
+
+```sh
+pollinator doctor        # validates config, tokens, services
+pollinator logs          # pipeline container output
+ls queue/failed/         # failed jobs with error details
+pollinator retry         # re-queue all failed jobs
+```
+
+A `done/` file with `"skipped": "not-allowed"` means the sender is not in
+`ALLOWED_USERS`. A file with `"skipped": "self-event"` was from the
+pipeline's own forge user. Failed jobs in `queue/failed/` carry the original
+job fields, exit code, and transcript tail.
+
+## GitHub (optional)
+
+GitHub needs a public HTTPS URL for webhook delivery. The compose stack
+includes an optional `cloudflared` service that opens an outbound tunnel.
+
+```sh
+# in .env
+FORGE_URL=https://github.com
+FORGE_INTERNAL_URL=https://github.com
+CF_TUNNEL_TOKEN=<your-tunnel-token>
+WEBHOOK_PUBLIC_URL=https://<your-tunnel-hostname>
+```
+
+```sh
+docker compose --profile github up -d
+./pollinator bless github.com/<owner>/<repo>
+```
+
+For GitHub, `bless` registers a per-repo webhook pointed at
+`$WEBHOOK_PUBLIC_URL/hook` (there is no system webhook equivalent). Each
+blessed repo gets its own webhook.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
