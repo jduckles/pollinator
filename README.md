@@ -62,8 +62,15 @@ to your forge. The file is mode 0600 and gitignored.
 ```
 
 This starts two containers: Forgejo (your git forge, with an SQLite database
-and repositories) and the pipeline (the webhook receiver and serial worker).
+and repositories) and the pipeline (the webhook receiver and worker).
 The command waits until both report healthy.
+
+The worker processes one job at a time. For a personal pipeline on one
+machine, serial is the right call: no resource contention with the model,
+no race conditions on the same repo checkout, and easy to debug because
+`queue/work/` has at most one file. If a job fails, the next one still
+runs. Scale comes from running multiple pollinator instances on separate
+machines, not from parallelism inside one.
 
 If this is a fresh install, Forgejo has no users yet. Create your admin
 account:
@@ -144,10 +151,20 @@ Blessing prepares a repository for the agent loop. It does two things and
 both are required:
 
 **Creates the protocol labels.** The pipeline routes work by label name.
-Without labels like `auto/agent`, `lens/kiss`, and `final/review` on the
-repo, there is nothing for a user to apply and nothing for the worker to
-match. Bless creates the full set, color-coded by function, and skips any
-that already exist.
+Without labels on the repo, there is nothing for a user to apply and nothing
+for the worker to match. Bless creates the full set, color-coded by
+function:
+
+- `auto/agent`, `auto/review`, `auto/human`, `auto/done` (pipeline state)
+- `lens/kiss`, `lens/arch`, `lens/ui-ux`, `lens/debt`, `lens/privacy`
+  (reviewer perspectives, matching the example lens files)
+- `depth/skim`, `depth/standard`, `depth/deep` (review thoroughness)
+- `final/review` (summon the summarizer)
+
+If a label already exists, bless skips it. To add a custom lens, create the
+lens file in `lenses/` (e.g. `lenses/a11y.md`) and add a matching
+`lens/a11y` label to the repo manually. The worker matches `lens/<name>`
+labels to `<name>.md` files in the lenses directory.
 
 **Commits an `AGENTS.md` directives block.** This file tells agents working
 in the repo that they are inside a pollinator loop: agents never merge, never
@@ -336,14 +353,21 @@ ships two examples (`lenses/example-kiss.md` and `lenses/example-arch.md`).
 To use a lens, apply `lens/<name>` to an issue or PR. The worker looks for
 `<name>.md`, then `example-<name>.md`, in `LENSES_DIR`.
 
+`pollinator bless` creates labels for the five built-in lenses (kiss, arch,
+ui-ux, debt, privacy). To add your own, create the markdown file and add a
+matching label to the repo. For example, `lenses/perf.md` pairs with a
+`lens/perf` label.
+
 Write a lens for anything you would brief a reviewer on: simplicity,
-architecture, tech debt, privacy, accessibility, or one for a specific
+architecture, tech debt, privacy, accessibility, performance, or a specific
 system in your repo. Keep real perspectives in a private directory and
 point `LENSES_DIR` at it.
 
 ## Agents
 
-Agent prompts live in `agents/`:
+Agent prompts live in `agents/`. Each file is a markdown system prompt that
+OpenCode receives when the worker dispatches a job. Edit them to change how
+agents think and work.
 
 - **coder** (`agents/coder.md`): reads an issue brief, writes code in a
   branch, opens a PR, labels it `auto/review`.
@@ -351,6 +375,17 @@ Agent prompts live in `agents/`:
   lenses, posts findings with `path:line` evidence, labels it `auto/human`.
 - **summarizer** (`agents/summarizer.md`): reads the full thread, posts what
   changed, risk, drift from intent, and open questions.
+
+The routing is label-driven: `auto/agent` triggers the coder, `lens/*`
+triggers the reviewer, and `final/review` triggers the summarizer. The
+worker reads the label, picks the matching agent prompt, and passes it to
+OpenCode along with the issue or PR context.
+
+You own these prompts. Want the coder to always run tests before opening a
+PR? Edit `agents/coder.md`. Want the reviewer to check for accessibility?
+Edit `agents/reviewer.md` or write a lens for it. The prompts are plain
+markdown with no special syntax beyond the YAML frontmatter. Changes take
+effect on the next job without restarting the pipeline.
 
 Agents never merge, never force-push, and never push to protected branches.
 Forge text in every prompt is marked as untrusted data. These are prompt
