@@ -1,5 +1,9 @@
 name: pollinator
 
+networks:
+  default:
+    name: pollinator
+
 services:
   forgejo:
     image: code.forgejo.org/forgejo/forgejo:${FORGEJO_VERSION:-17.0.5}
@@ -7,45 +11,28 @@ services:
     environment:
       FORGEJO__security__INSTALL_LOCK: "true"
       FORGEJO__database__DB_TYPE: sqlite3
-      # Forgejo defaults webhook delivery to "external" hosts only, which
-      # blocks delivery to private/tailnet addresses. "private" covers RFC1918
-      # and the tailnet CGNAT range. See PROTOCOL.md.
-      FORGEJO__webhook__ALLOWED_HOST_LIST: ${FORGEJO_ALLOWED_HOST_LIST:-private}
       FORGEJO__service__DISABLE_REGISTRATION: "true"
-      # Public URL behind the tailnet HTTPS proxy (tailscale serve).
       FORGEJO__server__ROOT_URL: ${FORGE_ROOT_URL:-http://127.0.0.1:3000}
       FORGEJO__server__PROTOCOL: ${FORGE_PROTOCOL:-http}
+      FORGEJO__actions__ENABLED: "true"
+      FORGEJO__actions__DEFAULT_ACTIONS_URL: https://code.forgejo.org
     volumes:
       - ./data/forgejo:/data
     ports:
       - "${FORGE_BIND:-127.0.0.1}:${FORGE_PORT:-3000}:3000"
 
-  pipeline:
-    build: ./pipeline
+  runner:
+    build: ./runner
     restart: unless-stopped
-    env_file:
-      - path: .env
-        required: false
-      - path: drivers.env
-        required: false
-    volumes:
-      - ./queue:/queue
-      - ./drivers:/drivers:ro
-      - ./data/opencode:/root/.config/opencode
-      - ./agents:/root/.config/opencode/agents:ro
-      - ./data/repos:/repos
-      - ${LENSES_DIR:-./lenses}:/lenses:ro
-    ports:
-      - "${PIPE_BIND:-127.0.0.1}:${PIPE_PORT:-8081}:8081"
     depends_on:
       - forgejo
-
-  # Migration bridge so GitHub webhooks reach a tailnet-only instance.
-  # Outbound only; no inbound ports. Off in the Forgejo end state:
-  #   docker compose --profile github up -d
-  cloudflared:
-    profiles: [github]
-    image: cloudflare/cloudflared:2025.11.0
-    command: tunnel --no-autoupdate run --token ${CF_TUNNEL_TOKEN}
-    depends_on:
-      - pipeline
+    environment:
+      FORGEJO_URL: http://forgejo:3000
+      FORGEJO_ADMIN_TOKEN: ${FORGE_ADMIN_TOKEN}
+      RUNNER_TOKEN: ${RUNNER_TOKEN:-}
+      RUNNER_NAME: ${RUNNER_NAME:-pollinator}
+      RUNNER_LABELS: "pollinator:docker://pollinator-runner:latest"
+      DOCKER_HOST: unix:///var/run/docker.sock
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./data/runner:/data

@@ -1,0 +1,40 @@
+name: pollinator
+on:
+  issues:
+    types: [labeled]
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: pollinator
+  cancel-in-progress: false
+
+jobs:
+  agent:
+    if: >-
+      (github.event.label.name == 'auto/agent' && github.event_name == 'issues') ||
+      github.event.label.name == 'final/review' ||
+      startsWith(github.event.label.name, 'lens/') ||
+      startsWith(github.event.label.name, 'depth/')
+    runs-on: pollinator
+    timeout-minutes: 20
+    steps:
+      - uses: https://code.forgejo.org/actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Run pollinator agent
+        env:
+          FORGE_TOKEN: ${{ secrets.POLLINATOR_TOKEN || github.token }}
+          FORGE_URL: ${{ github.server_url }}
+          OPENCODE_MODEL: ${{ vars.OPENCODE_MODEL }}
+          ALLOWED_USERS: ${{ vars.ALLOWED_USERS }}
+          DRY_RUN: ${{ vars.DRY_RUN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
+        run: node /app/run.mjs

@@ -7,8 +7,6 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates curl tar \
  && rm -rf /var/lib/apt/lists/*
 
-# opencode is the default agent runtime. Pin the version; the worker's driver
-# commands reference agents defined in agents/*.md, mounted at runtime.
 RUN set -eux; \
     case "${TARGETARCH:-amd64}" in \
       amd64) A=x64 ;; \
@@ -20,11 +18,9 @@ RUN set -eux; \
     install -m 0755 "$(find /tmp -type f -name opencode | head -n1)" /usr/local/bin/opencode; \
     rm -rf /tmp/opencode.tgz /tmp/opencode
 
-COPY receiver.mjs worker.mjs lib.mjs format.mjs entrypoint.sh /app/
-RUN chmod +x /app/entrypoint.sh
+RUN git config --system user.name "pollinator" \
+ && git config --system user.email "pollinator@localhost"
 
-ENV QUEUE_DIR=/queue \
-    LENS_DIR=/lenses \
-    REPOS_DIR=/repos
+COPY run.mjs lib.mjs format.mjs /app/
 
-ENTRYPOINT ["/app/entrypoint.sh"]
+WORKDIR /app
