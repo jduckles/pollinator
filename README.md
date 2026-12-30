@@ -6,13 +6,14 @@ your forge, carry it through a coding tool, and bring back pull requests,
 reviews, and decision briefs. You label an issue, and the work comes back
 to you as a comment and a branch.
 
-Label an issue. Get a pull request. Label the PR. Get a code review through
-any perspective you wrote. Label it one more time. Get a decision brief.
+Describe a change, improvement, new approach, in an issue, label the issue. 
+Get a pull request back from your agent. Label the PR. Get a code review through
+any perspective you've written a prompt for. Label it one more time. Get a decision brief.
 Read the brief, review the diff, merge or close.
 
 The pipeline runs on your machine. [OpenCode](https://opencode.ai) is the
 agent runtime inside the container: it reads agent prompts, calls the model,
-and uses tools (file edit, shell, git) to do the work. You stay in the forge
+and uses tools (file edit, shell, git) to do the work. You can stay in the forge
 the entire time. The queue directory is plain JSON files you can read with
 `ls`.
 
