@@ -1,41 +1,36 @@
 # Pollinator
 
+Pollinators carry pollen between flowers, and both sides benefit from the
+visit. Pollinator does the same thing with code: agents pick up work from
+your forge, carry it through a coding tool, and bring back pull requests,
+reviews, and decision briefs. You label an issue, and the work comes back
+to you as a comment and a branch.
+
 Label an issue. Get a pull request. Label the PR. Get a code review through
-any lens you wrote. Label it one more time. Get a decision brief. Read the
-brief, review the diff, merge or close. That is the whole interface.
+any perspective you wrote. Label it one more time. Get a decision brief.
+Read the brief, review the diff, merge or close.
 
-Pollinator wires coding agents to your Forgejo instance through webhooks and
-a file queue. The agents read issues, write code, review PRs, and summarize
-threads. You stay in the forge the entire time: issues, labels, comments, and
-PRs hold the state. The pipeline runs on your machine, the models can run on
-your own servers, and the queue directory is plain JSON files you can read
-with `ls`.
+The pipeline runs on your machine. [OpenCode](https://opencode.ai) is the
+agent runtime inside the container: it reads agent prompts, calls the model,
+and uses tools (file edit, shell, git) to do the work. You stay in the forge
+the entire time. The queue directory is plain JSON files you can read with
+`ls`.
 
-```
-forge label event
-      │  webhook (HMAC-verified)
-      ▼
-  receiver ──► queue/inbox/<job>.json
-                    │
-                    ▼
-            serial worker (one job at a time)
-                    │
-                    ▼
-            agent in a repo checkout
-                    │
-      comment, branch, PR, or labels back on the forge
-```
+<p align="center">
+  <img src="docs/diagram.svg" alt="Pollinator architecture: Forgejo webhook to receiver, queue, worker, OpenCode agent, model provider, and back to the forge" width="700">
+</p>
 
 ## Getting started
 
 **On the host:** Docker Engine, Docker Compose v2, `git`, `curl`, `jq`, and
 `openssl`.
 
-**For real agents (not the demo):** a model server that speaks the OpenAI
-chat completions API. This can be a local server (LM Studio, Ollama, vLLM)
-or a cloud API (OpenAI, Anthropic via a compatible proxy). The pipeline
-image has opencode installed; you tell it where the model lives through a
-config file.
+**For real agents (not the demo):** an [OpenCode](https://opencode.ai)
+provider with a model that supports tool calling. OpenCode is the agent
+runtime inside the pipeline; it needs tools (file read/write, shell, git) to
+do its work. Cloud providers like Anthropic and OpenAI work out of the box.
+An OpenAI-compatible local server works if the model handles tool use well
+enough for coding tasks.
 
 Steps 1 through 5 below use only the demo driver and need no model. Step 6
 connects a real model.
@@ -185,19 +180,34 @@ If nothing happens, run `pollinator doctor` and `pollinator logs`.
 
 ### 6. Connect a model
 
-The pipeline image has opencode installed. To use real agents instead of the
-demo driver, opencode needs to know where your model server is and which
-model to call.
+The pipeline image has [OpenCode](https://opencode.ai) installed. OpenCode
+is the agent runtime: it reads agent prompts, calls the model, and uses
+tools (file read/write, shell, git) to do the work. To use real agents
+instead of the demo driver, configure an OpenCode provider.
 
-**a) Configure the opencode provider.** Copy the example and edit it:
+**a) Configure the OpenCode provider.** Copy the example and edit it:
 
 ```sh
 cp opencode.jsonc.example data/opencode/opencode.jsonc
 ```
 
-Point `baseURL` at your model server (LM Studio, Ollama, vLLM, or a cloud
-API like OpenAI or Anthropic). If the server needs an API key, reference it
-from the environment:
+For a cloud provider (Anthropic, OpenAI), set the API key in `.env` and
+point OpenCode at it:
+
+```jsonc
+{
+  "model": "anthropic/claude-sonnet-4-20250514",
+  "providers": {
+    "anthropic": {
+      "package": "@opencode/ai/providers/anthropic",
+      "settings": { "apiKey": "{env:ANTHROPIC_API_KEY}" }
+    }
+  }
+}
+```
+
+For an OpenAI-compatible local server, the model must support tool calling
+(function calls for file edits, shell commands, and git operations):
 
 ```jsonc
 {
@@ -218,12 +228,12 @@ from the environment:
 **b) Set the model and key in `.env`:**
 
 ```sh
-OPENCODE_MODEL=local/your-model-id
-MODEL_API_KEY=your-key-if-needed
+OPENCODE_MODEL=anthropic/claude-sonnet-4-20250514
+ANTHROPIC_API_KEY=sk-ant-...
 ```
 
-The `OPENCODE_MODEL` value must match a model id that the provider serves.
-You can check available models inside the container:
+The `OPENCODE_MODEL` value must match a model id from the configured
+provider. You can check available models inside the container:
 
 ```sh
 docker compose exec -T pipeline opencode models
@@ -288,17 +298,18 @@ Three files hold the configuration. All are gitignored and mode 0600.
 | `FORGE_GIT_USER` | no | Username for git auth (default: `pollinator`) |
 | `ALLOWED_USERS` | no | Comma-separated forge usernames whose labels trigger work; empty = all allowed |
 | `OPENCODE_MODEL` | no | Model id passed to opencode as `--model`; empty = opencode default |
-| `MODEL_API_KEY` | no | API key for the model server, if it needs one |
+| `MODEL_API_KEY` | no | API key for the OpenCode provider, if it needs one |
 | `DRY_RUN` | no | `1` runs agents but does not post comments; `0` posts to the forge |
 
 **`drivers.env`** holds the agent command templates. The defaults use the
 demo driver. Uncomment the opencode lines after configuring a model (see
 step 6 above).
 
-**`data/opencode/opencode.jsonc`** configures the opencode provider inside
-the container: which model server to talk to, the API key reference, and
-discovery settings. Copy `opencode.jsonc.example` and edit it. Without this
-file, opencode has no provider and the agent commands fail.
+**`data/opencode/opencode.jsonc`** configures the OpenCode provider inside
+the container: which provider to use (Anthropic, OpenAI, or an
+OpenAI-compatible endpoint), the API key reference, and the default model.
+Copy `opencode.jsonc.example` and edit it. Without this file, OpenCode has
+no provider and the agent commands fail.
 
 ## Labels
 
@@ -371,7 +382,7 @@ rules; enforce them with branch protection if you need a hard control.
 | `pollinator` | yes | CLI |
 | `.env` | no | Tokens, secrets, URLs (mode 0600) |
 | `drivers.env` | no | Agent command templates (mode 0600) |
-| `data/opencode/opencode.jsonc` | no | opencode provider config (model server URL, API key) |
+| `data/opencode/opencode.jsonc` | no | OpenCode provider config (Anthropic, OpenAI, or compatible) |
 | `queue/` | no | Job files (inbox, done, failed, work) |
 | `data/forgejo/` | no | Forgejo repositories and SQLite database |
 | `data/repos/` | no | Working clones for agent runs |

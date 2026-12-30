@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 440" font-family="system-ui, -apple-system, sans-serif" font-size="13">
+  <style>
+    .box { rx: 6; ry: 6; stroke-width: 1.5; }
+    .label { font-weight: 600; text-anchor: middle; }
+    .sub { font-size: 11; fill: #64748b; text-anchor: middle; }
+    .connector { stroke: #64748b; stroke-width: 1.5; fill: none; }
+    .connector-return { stroke: #16a34a; stroke-width: 1.5; fill: none; stroke-dasharray: 6 3; }
+    .note { font-size: 10; fill: #64748b; text-anchor: middle; }
+    .note-green { font-size: 10; fill: #16a34a; text-anchor: middle; }
+    .queue-mono { font-size: 11; font-family: 'SF Mono', 'Menlo', monospace; fill: #64748b; }
+  </style>
+
+  <!-- Docker boundary -->
+  <rect x="195" y="78" width="540" height="310" rx="10" ry="10" fill="none" stroke="#cbd5e1" stroke-dasharray="6 3" stroke-width="1"/>
+  <text x="465" y="96" font-size="11" fill="#94a3b8" text-anchor="middle">Docker compose</text>
+
+  <!-- ==================== FORGEJO ==================== -->
+  <rect x="20" y="155" width="140" height="100" class="box" fill="#f0f9ff" stroke="#3b82f6"/>
+  <text x="90" y="190" class="label" fill="#1e40af">Forgejo</text>
+  <text x="90" y="207" class="sub">issues, PRs, labels</text>
+  <text x="90" y="222" class="sub">comments, branches</text>
+  <text x="90" y="237" class="sub">webhook on events</text>
+
+  <!-- ==================== RECEIVER ==================== -->
+  <rect x="220" y="165" width="120" height="50" class="box" fill="#fefce8" stroke="#ca8a04"/>
+  <text x="280" y="188" class="label" fill="#854d0e">Receiver</text>
+  <text x="280" y="203" class="sub">verify &amp; enqueue</text>
+
+  <!-- Forge -> Receiver -->
+  <line x1="160" y1="190" x2="217" y2="190" class="connector"/>
+  <polygon points="217,186 217,194 220,190" fill="#64748b"/>
+  <text x="188" y="183" class="note">HMAC</text>
+
+  <!-- ==================== QUEUE ==================== -->
+  <rect x="220" y="265" width="120" height="80" class="box" fill="#f8fafc" stroke="#94a3b8" stroke-dasharray="4 2"/>
+  <text x="280" y="288" class="label" fill="#475569">Queue</text>
+  <text x="253" y="306" class="queue-mono">inbox/</text>
+  <text x="253" y="321" class="queue-mono">done/</text>
+  <text x="307" y="306" class="queue-mono">failed/</text>
+  <text x="307" y="321" class="queue-mono">work/</text>
+
+  <!-- Receiver -> Queue -->
+  <line x1="280" y1="215" x2="280" y2="262" class="connector"/>
+  <polygon points="276,262 284,262 280,265" fill="#64748b"/>
+
+  <!-- ==================== WORKER ==================== -->
+  <rect x="400" y="160" width="130" height="55" class="box" fill="#faf5ff" stroke="#9333ea"/>
+  <text x="465" y="183" class="label" fill="#6b21a8">Worker</text>
+  <text x="465" y="200" class="sub">serial, one job at a time</text>
+
+  <!-- Queue -> Worker (curved up) -->
+  <path d="M 340 290 Q 365 290 365 235 Q 365 185 397 185" class="connector"/>
+  <polygon points="397,181 397,189 400,185" fill="#64748b"/>
+
+  <!-- Worker -> Queue (curved down) -->
+  <path d="M 400 200 Q 375 200 375 250 Q 375 305 343 305" class="connector"/>
+  <polygon points="343,301 343,309 340,305" fill="#64748b"/>
+
+  <!-- ==================== OPENCODE ==================== -->
+  <rect x="570" y="110" width="150" height="70" class="box" fill="#f0fdf4" stroke="#16a34a"/>
+  <text x="645" y="137" class="label" fill="#166534">OpenCode</text>
+  <text x="645" y="155" class="sub">agent runtime</text>
+  <text x="645" y="169" class="sub">file edit, shell, git</text>
+
+  <!-- Worker -> OpenCode -->
+  <path d="M 530 175 L 545 160 L 567 140" class="connector"/>
+  <polygon points="564,137 567,143 570,140" fill="#64748b"/>
+  <text x="535" y="148" class="note">prompt</text>
+
+  <!-- OpenCode -> Worker (return) -->
+  <path d="M 570 165 L 548 175 L 533 185" class="connector-return"/>
+  <polygon points="536,182 533,188 530,185" fill="#16a34a"/>
+  <text x="556" y="190" class="note-green">transcript</text>
+
+  <!-- ==================== MODEL PROVIDER ==================== -->
+  <rect x="570" y="230" width="150" height="70" class="box" fill="#fff7ed" stroke="#ea580c"/>
+  <text x="645" y="257" class="label" fill="#9a3412">Model Provider</text>
+  <text x="645" y="274" class="sub">Anthropic, OpenAI,</text>
+  <text x="645" y="289" class="sub">or compatible endpoint</text>
+
+  <!-- OpenCode -> Model Provider -->
+  <line x1="645" y1="180" x2="645" y2="227" class="connector"/>
+  <polygon points="641,227 649,227 645,230" fill="#64748b"/>
+  <text x="665" y="208" class="note">tool calls</text>
+
+  <!-- ==================== AGENT ROLES ==================== -->
+  <rect x="400" y="38" width="230" height="50" class="box" fill="#fefce8" stroke="#ca8a04" stroke-dasharray="4 2"/>
+  <text x="515" y="58" font-size="11" font-weight="600" fill="#854d0e" text-anchor="middle">Agent prompts (agents/*.md)</text>
+  <text x="515" y="75" class="sub">coder · reviewer · summarizer</text>
+
+  <!-- Agent roles -> OpenCode (dashed) -->
+  <line x1="580" y1="88" x2="620" y2="108" stroke="#ca8a04" stroke-width="1" stroke-dasharray="3 2"/>
+
+  <!-- ==================== RETURN TO FORGE ==================== -->
+  <path d="M 465 215 Q 465 380 250 380 Q 90 380 90 258" class="connector-return"/>
+  <polygon points="86,258 94,258 90,255" fill="#16a34a"/>
+  <text x="290" y="373" font-size="11" fill="#16a34a" text-anchor="middle">comment, branch, PR, labels</text>
+</svg>
