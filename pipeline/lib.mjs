@@ -61,14 +61,19 @@ export function buildPrompt(job, role, opts = {}) {
   ];
   const realLensDir = fs.existsSync(lensDir) ? fs.realpathSync(lensDir) : lensDir;
   for (const l of job.labels || []) {
-    if (!l.startsWith('lens/')) continue;
-    const name = l.slice('lens/'.length);
-    if (/[/\\]/.test(name)) continue;
-    for (const cand of [`${name}.md`, `example-${name}.md`]) {
+    let prefix, tag;
+    if (l.startsWith('lens/')) { prefix = 'lens'; tag = l.slice(5); }
+    else if (l.startsWith('depth/')) { prefix = 'depth'; tag = l.slice(6); }
+    else continue;
+    if (/[/\\]/.test(tag)) continue;
+    const candidates = prefix === 'lens'
+      ? [`${tag}.md`, `example-${tag}.md`]
+      : [`depth-${tag}.md`];
+    for (const cand of candidates) {
       const f = path.join(lensDir, cand);
       const real = fs.existsSync(f) ? fs.realpathSync(f) : null;
       if (real && real.startsWith(realLensDir + path.sep) && fs.existsSync(real)) {
-        parts.push(`\n--- lens: ${name} (${cand}) ---\n${fs.readFileSync(real, 'utf8').slice(0, 8000)}`);
+        parts.push(`\n--- ${prefix}: ${tag} (${cand}) ---\n${fs.readFileSync(real, 'utf8').slice(0, 8000)}`);
         break;
       }
     }

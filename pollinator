@@ -67,6 +67,8 @@ pollinator: agentic loop service over a git forge
   pollinator doctor               validate config and connectivity
   pollinator logs                 follow runner output
   pollinator bless <target>       create labels, workflow, AGENTS.md for a repo
+  pollinator lens new <name>      create a new review lens from a template
+  pollinator lens list            list available lenses and depths
   pollinator mirror pull <repo>   pull-mirror a GitHub repo into Forgejo
   pollinator mirror push <f> <g>  push-mirror a Forgejo repo to GitHub
   pollinator mirror list [repo]   list mirrors
@@ -452,6 +454,55 @@ cmd_doctor() {
   if [ "$warn" -ne 0 ]; then echo "doctor finished with warnings"; else echo "doctor found no problems"; fi
 }
 
+cmd_lens_new() {
+  name=${1:?usage: pollinator lens new <name>}
+  name=$(echo "$name" | tr '[:upper:]' '[:lower:]' | tr ' ' '-')
+  dest="$ROOT/lenses/${name}.md"
+
+  if [ -f "$dest" ]; then
+    echo "lens already exists: $dest"
+    return 0
+  fi
+
+  sed "s/NAME/${name}/g" "$ROOT/lenses/TEMPLATE.md" > "$dest"
+  echo "created: $dest"
+  echo ""
+  echo "Next steps:"
+  echo "  1. Edit $dest with your review perspective"
+  echo "  2. Rebuild the job image: docker build -t pollinator-runner:latest ./pipeline"
+  echo "  3. Add the label lens/${name} to your repo (or run pollinator bless again)"
+  echo ""
+  echo "Tip: add lens/${name} to the LABELS list in the pollinator script"
+  echo "so bless creates it automatically for future repos."
+}
+
+cmd_lens_list() {
+  echo "Lenses (apply lens/<name> to a PR):"
+  for f in "$ROOT"/lenses/example-*.md "$ROOT"/lenses/*.md; do
+    [ -f "$f" ] || continue
+    base=$(basename "$f" .md)
+    case "$base" in
+      TEMPLATE|README|depth-*) continue ;;
+      example-*) name=${base#example-}; tag="(example)" ;;
+      *) name=$base; tag="" ;;
+    esac
+    desc=$(sed -n '1s/^# lens: //p' "$f" 2>/dev/null || true)
+    if [ -z "$desc" ]; then
+      desc=$(sed -n '3p' "$f" 2>/dev/null || true)
+    fi
+    printf "  lens/%-12s %s %s\n" "$name" "$desc" "$tag"
+  done
+  echo ""
+  echo "Depths (apply depth/<name> to a PR):"
+  for f in "$ROOT"/lenses/depth-*.md; do
+    [ -f "$f" ] || continue
+    name=$(basename "$f" .md)
+    name=${name#depth-}
+    desc=$(sed -n '3p' "$f" 2>/dev/null || true)
+    printf "  depth/%-10s %s\n" "$name" "$desc"
+  done
+}
+
 cmd_mirror_pull() {
   github_repo=${1:?usage: pollinator mirror pull <github-owner/repo>}
   load_env
@@ -721,6 +772,12 @@ case "$verb" in
   doctor)    cmd_doctor || exit 1 ;;
   logs)      cmd_logs ;;
   bless)     shift; cmd_bless "${1:-}" ;;
+  lens)      shift; lens_verb=${1:-list}; shift
+             case "$lens_verb" in
+               new)  cmd_lens_new "${1:-}" ;;
+               list) cmd_lens_list ;;
+               *)    echo "usage: pollinator lens <new|list>"; exit 1 ;;
+             esac ;;
   mirror)    shift; mirror_verb=${1:-help}; shift
              case "$mirror_verb" in
                pull) cmd_mirror_pull "$@" ;;
