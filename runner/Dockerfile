@@ -1,7 +1,7 @@
-FROM code.forgejo.org/forgejo/runner:6.3.1
+FROM code.forgejo.org/forgejo/runner:7.0.0
 
+USER root
 RUN apk add --no-cache curl jq
-
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 

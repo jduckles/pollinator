@@ -24,6 +24,7 @@ services:
 
   runner:
     build: ./runner
+    image: pollinator-daemon
     restart: unless-stopped
     environment:
       FORGEJO_URL: ${FORGEJO_RUNNER_URL:-http://forgejo:3000}

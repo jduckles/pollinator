@@ -5,15 +5,17 @@ DATA="${RUNNER_DATA:-/data}"
 mkdir -p "$DATA"
 cd "$DATA"
 
-# Auto-register on first start.
-if [ ! -f "$DATA/.runner" ]; then
-  INSTANCE="${FORGEJO_URL:-http://forgejo:3000}"
+INSTANCE="${FORGEJO_URL:-http://forgejo:3000}"
 
-  if [ -z "${RUNNER_TOKEN:-}" ] && [ -n "${FORGEJO_ADMIN_TOKEN:-}" ]; then
-    echo "requesting runner registration token from $INSTANCE..."
+if [ ! -f "$DATA/.runner" ]; then
+  if [ -n "${RUNNER_TOKEN:-}" ]; then
+    echo "registering runner with provided token..."
+  elif [ -n "${FORGEJO_ADMIN_TOKEN:-}" ]; then
+    echo "requesting registration token from $INSTANCE..."
     for i in 1 2 3 4 5 6 7 8 9 10; do
-      RUNNER_TOKEN=$(curl -sf -H "Authorization: Bearer $FORGEJO_ADMIN_TOKEN" \
-        -X POST "$INSTANCE/api/v1/admin/runners/registration-token" 2>/dev/null \
+      RUNNER_TOKEN=$(curl -sf \
+        -H "Authorization: Bearer $FORGEJO_ADMIN_TOKEN" \
+        "$INSTANCE/api/v1/admin/actions/runners/registration-token" \
         | jq -r '.token // empty' 2>/dev/null || true)
       [ -n "$RUNNER_TOKEN" ] && break
       echo "  waiting for Forgejo ($i/10)..."
