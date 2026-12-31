@@ -59,13 +59,16 @@ export function buildPrompt(job, role, opts = {}) {
     `event: ${job.event} action: ${job.action}`,
     `labels: ${(job.labels || []).join(', ') || '(none)'}`,
   ];
+  const realLensDir = fs.existsSync(lensDir) ? fs.realpathSync(lensDir) : lensDir;
   for (const l of job.labels || []) {
     if (!l.startsWith('lens/')) continue;
     const name = l.slice('lens/'.length);
+    if (/[/\\]/.test(name)) continue;
     for (const cand of [`${name}.md`, `example-${name}.md`]) {
       const f = path.join(lensDir, cand);
-      if (fs.existsSync(f)) {
-        parts.push(`\n--- lens: ${name} (${cand}) ---\n${fs.readFileSync(f, 'utf8').slice(0, 8000)}`);
+      const real = fs.existsSync(f) ? fs.realpathSync(f) : null;
+      if (real && real.startsWith(realLensDir + path.sep) && fs.existsSync(real)) {
+        parts.push(`\n--- lens: ${name} (${cand}) ---\n${fs.readFileSync(real, 'utf8').slice(0, 8000)}`);
         break;
       }
     }

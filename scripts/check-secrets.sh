@@ -4,7 +4,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-pat='(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|gho_[A-Za-z0-9]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|B2_APP_KEY=[^[:space:]]+)'
+pat='(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|gho_[A-Za-z0-9]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|B2_APP_KEY=[^[:space:]]+|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{20,})'
 
 if git grep -nIE --untracked -e "$pat" -- \
   '.' \

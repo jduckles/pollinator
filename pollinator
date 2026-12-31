@@ -65,7 +65,8 @@ cmd_bootstrap() {
   need jq
   if [ ! -f .env ]; then
     cp .env.example .env
-    echo "wrote .env"
+    chmod 600 .env
+    echo "wrote .env (mode 600)"
   else
     echo ".env already exists; leaving it alone"
   fi

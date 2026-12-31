@@ -4,8 +4,9 @@
 // (or echoes the prompt in demo mode), formats the transcript, and posts
 // the result as a comment on the forge.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { execSync, spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { route, buildPrompt, apiBase, senderOf, senderAllowed, modelFlag } from './lib.mjs';
 import { formatComment } from './format.mjs';
 
@@ -24,7 +25,7 @@ const TIMEOUT_MS = Number(process.env.AGENT_TIMEOUT_SECONDS || 900) * 1000;
 
 function git(args, cwd) {
   try {
-    return execSync('git ' + args.join(' '), { cwd, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
+    return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
   } catch {
     return '';
   }
@@ -148,14 +149,17 @@ export async function run(eventPath, eventName) {
   let diff = '';
   if (job.event === 'pull_request' && event.pull_request) {
     const base = event.pull_request.base?.ref || 'main';
-    const stat = git(['diff', `origin/${base}...HEAD`, '--no-color', '--stat'], WORKSPACE);
-    const full = git(['diff', `origin/${base}...HEAD`, '--no-color'], WORKSPACE);
-    diff = `${stat}\n${full}`.slice(0, 40000);
+    if (/^[A-Za-z0-9._\/-]+$/.test(base)) {
+      const stat = git(['diff', `origin/${base}...HEAD`, '--no-color', '--stat'], WORKSPACE);
+      const full = git(['diff', `origin/${base}...HEAD`, '--no-color'], WORKSPACE);
+      diff = `${stat}\n${full}`.slice(0, 40000);
+    }
   }
   const thread = role === 'summarizer' ? await fetchThread(job) : '';
   const prompt = buildPrompt(job, role, { forgeUrl: SERVER_URL, lensDir: LENS_DIR, diff, thread });
-  const promptFile = '/tmp/pollinator-prompt.txt';
-  fs.writeFileSync(promptFile, prompt);
+  const promptDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pollinator-'));
+  const promptFile = path.join(promptDir, 'prompt.txt');
+  fs.writeFileSync(promptFile, prompt, { mode: 0o600 });
 
   let transcript;
   if (MODEL) {

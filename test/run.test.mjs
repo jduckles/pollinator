@@ -39,6 +39,28 @@ test('buildPrompt delimiters and lens loading', () => {
   assert.ok(prompt.indexOf('PR DIFF') < prompt.indexOf('END UNTRUSTED'));
 });
 
+test('buildPrompt rejects path traversal in lens labels', () => {
+  const lensDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pollinator-lens-'));
+  fs.writeFileSync(path.join(lensDir, 'kiss.md'), 'legit');
+  const secret = path.join(os.tmpdir(), 'secret.md');
+  fs.writeFileSync(secret, 'LEAKED');
+  const relative = path.relative(lensDir, secret).replace(/\.md$/, '');
+  const prompt = buildPrompt(
+    {
+      id: 'j2',
+      event: 'pull_request',
+      number: 1,
+      repo: 'o/r',
+      labels: [`lens/${relative}`],
+      payload: { pull_request: { title: 'T', body: 'B' } },
+    },
+    'reviewer',
+    { forgeUrl: 'http://forgejo:3000', lensDir }
+  );
+  assert.ok(!prompt.includes('LEAKED'), 'path traversal must not leak file contents');
+  fs.rmSync(secret);
+});
+
 test('apiBase: github and forgejo', () => {
   assert.equal(apiBase('https://github.com'), 'https://api.github.com');
   assert.equal(apiBase('http://forgejo:3000'), 'http://forgejo:3000/api/v1');
