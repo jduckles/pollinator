@@ -6,6 +6,7 @@ networks:
 
 services:
   forgejo:
+    profiles: ["managed"]
     image: code.forgejo.org/forgejo/forgejo:${FORGEJO_VERSION:-17.0.5}
     restart: unless-stopped
     environment:
@@ -24,11 +25,9 @@ services:
   runner:
     build: ./runner
     restart: unless-stopped
-    depends_on:
-      - forgejo
     environment:
-      FORGEJO_URL: http://forgejo:3000
-      FORGEJO_ADMIN_TOKEN: ${FORGE_ADMIN_TOKEN}
+      FORGEJO_URL: ${FORGEJO_RUNNER_URL:-http://forgejo:3000}
+      FORGEJO_ADMIN_TOKEN: ${FORGE_ADMIN_TOKEN:-}
       RUNNER_TOKEN: ${RUNNER_TOKEN:-}
       RUNNER_NAME: ${RUNNER_NAME:-pollinator}
       RUNNER_LABELS: "pollinator:docker://pollinator-runner:latest"
